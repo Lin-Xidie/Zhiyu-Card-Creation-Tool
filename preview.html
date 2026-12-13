@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>预览</title>
+<style>
+  html,body{height:100%;margin:0;background:#111113}
+  iframe{display:block;width:100%;height:100%;border:0;background:#0b0b0e}
+</style>
+</head>
+<body>
+<iframe id="p" title="预览"></iframe>
+<script src="engine.js"></script>
+<script>
+var SAMPLE = [
+'一、时间信息','日期：2026年11月24日','地点：临河镇·集市','天气：微阴','',
+'二、正文','午后的光落在石板路上，集市里人声嘈杂。一个背着旧布包的少年从人群里挤出来，冲你点了点头。','',
+'三、角色(NPC)','[NPC]阿岚','好感：6（本轮 +3）','关系：初识','[/NPC]','',
+'四、主角','姓名：旅人','状态：精神尚可','',
+'五、行动选项','[Act]向阿岚打听镇上的消息[Act/]','[Act]先去买点干粮[Act/]','',
+'六、好感度说明','（这一段会被「删六段」规则删掉）'
+].join('\n');
+
+function card(){
+  try { return JSON.parse(window.ZYAndroid && ZYAndroid.cardJson() || '{}'); }
+  catch (e) { return {}; }
+}
+function scene(){
+  try { return ZYAndroid.scene(); } catch (e) { return 'greeting'; }
+}
+function esc(s){
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+/* 简介模板：用户只写纯文本（<=500 字），这里负责套样式，绝不解析 HTML */
+function introDoc(d){
+  var name = (d.nickname || '角色').trim() || '角色';
+  var text = (d.intro || '').trim();
+  if (!text) text = '还没有写简介。回「卡面」的简介栏填一段纯文本，这里会自动套成卡片。';
+  text = text.substring(0, 500);
+  var initial = name.substring(0, 1);
+  var paras = text.split(/\n+/).filter(Boolean).map(function (p) {
+    return '<p>' + esc(p) + '</p>';
+  }).join('');
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>' +
+    'html,body{height:100%}body{margin:0;min-height:100vh;display:grid;place-items:center;' +
+    "font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;" +
+    'background:linear-gradient(180deg,#fff5f9,#fbe8f2,#eaf2ff);padding:22px;box-sizing:border-box}' +
+    '.card{position:relative;width:min(100%,360px);box-sizing:border-box;padding:24px;border-radius:22px;' +
+    'background:rgba(255,255,255,.82);box-shadow:0 18px 44px rgba(255,145,180,.22);' +
+    '-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}' +
+    '.av{width:54px;height:54px;border-radius:18px;display:grid;place-items:center;color:#fff;font-size:23px;' +
+    'font-weight:800;background:linear-gradient(140deg,#ff9ec7,#ff7eb3)}' +
+    '.nm{font-size:22px;font-weight:800;letter-spacing:.12em;color:#4a3a66;margin:12px 0 6px}' +
+    '.tag{display:inline-block;font-size:11px;color:#fff;background:#ff9ec7;padding:3px 10px;border-radius:999px}' +
+    '.in{margin-top:14px;font-size:13.5px;line-height:1.85;color:#5b4b72}' +
+    '.in p{margin:0 0 8px}' +
+    '.ct{margin-top:16px;padding-top:12px;border-top:1px dashed #e0c5f0;font-size:12px;color:#8a789f}' +
+    '</style></head><body><div class="card">' +
+    '<div class="av">' + esc(initial) + '</div>' +
+    '<div class="nm">' + esc(name) + '</div>' +
+    '<span class="tag">简介 · ' + text.length + ' / 500</span>' +
+    '<div class="in">' + paras + '</div>' +
+    '<div class="ct">织语角色卡工坊 · 简介渲染（纯文本）</div>' +
+    '</div></body></html>';
+}
+
+function render(){
+  var c = card();
+  var d = (c.data && typeof c.data === 'object') ? c.data : c;
+  var rules = d.agent_regex || [];
+  var css = d.agent_regex_css || '';
+  var sc = scene();
+  var f = document.getElementById('p');
+  if (sc === 'intro') {
+    f.srcdoc = introDoc(d);
+    return;
+  }
+  var text = sc === 'greeting' ? (d.greeting || '') : SAMPLE;
+  var doc = ZYPreview.buildDoc(ZYPreview.render(text, rules), css);
+  f.srcdoc = doc;
+}
+
+window.ZYLoad = render;
+window.addEventListener('load', render);
+
+/* 预览里的模拟输入框：把发送动作回传给原生 */
+window.addEventListener('message', function (e) {
+  try {
+    var m = e.data || {};
+    if (m.type === 'zy-sim' && window.ZYAndroid) ZYAndroid.toast('已模拟：' + (m.text || ''));
+  } catch (err) { }
+});
+</script>
+</body>
+</html>
