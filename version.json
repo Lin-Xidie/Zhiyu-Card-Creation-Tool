@@ -1,5 +1,5 @@
 {
-  "version": "1.64",
+  "version": "1.67",
   "url": "https://github.com/Lin-Xidie/Zhiyu-Card-Creation-Tool/releases",
-  "notes": "原生版 1.64：体检 Tab、提示音/背景音乐、2 小时提醒、开发者选项、更新检查重写。"
+  "notes": "1.67 更新公告：\n1) 编辑页键盘弹出时隐藏底部导航，右滑或返回键回到上一页；\n2) 每个页面抽成独立 Page，平台能力走 Platform 接口，方便以后移植；\n3) 关于页新增「更新公告」，会显示 Release 说明或 version.json 的 notes；\n4) 体检误报修正，新增封号率体检与本地学习库。"
 }

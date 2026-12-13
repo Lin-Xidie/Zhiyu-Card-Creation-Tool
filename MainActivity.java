@@ -61,7 +61,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     static final String REPO = "https://github.com/Lin-Xidie/Zhiyu-Card-Creation-Tool";
-    static final String VERSION = "1.64";
+    static final String VERSION = "1.67";
     static final String[] TABS = {"card", "setting", "regex", "books", "params", "plugins", "check"};
     static final String[] LABELS = {"卡面", "设定", "正则", "世界书", "参数", "插件", "体检"};
     static final int[] ICONS = {R.drawable.ic_card, R.drawable.ic_setting, R.drawable.ic_regex,
@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     boolean previewing = false;
     Uri lastUri = null;
     final Map<String, View> screens = new HashMap<>();
+    final java.util.Map<String, Page> pages = new java.util.LinkedHashMap<>();
     final Handler ui = new Handler(Looper.getMainLooper());
 
     volatile boolean autoRefresh = true;
@@ -92,6 +93,8 @@ public class MainActivity extends Activity {
     boolean bgmOn = false;
     android.net.Uri bgmUri = null;
     long sessionStart = 0;
+    final java.util.ArrayDeque<String> navHistory = new java.util.ArrayDeque<>();
+    boolean backNav = false, kbOpen = false;
     boolean reminded = false;
 
     void startWatchdog() {
@@ -141,6 +144,7 @@ public class MainActivity extends Activity {
         if (bu.length() > 0) bgmUri = android.net.Uri.parse(bu);
         sessionStart = System.currentTimeMillis();
         startRestReminder();
+        registerPages();
         card = new Card(this);
         if (bgmOn && bgmUri != null) startBgm(bgmUri);
         buildRoot();
@@ -182,6 +186,8 @@ public class MainActivity extends Activity {
         previewWrap.setVisibility(View.GONE);
 
         setContentView(root);
+        watchKeyboard();
+        bindSwipeBack();
     }
 
     View buildTopBar() {
@@ -297,6 +303,10 @@ public class MainActivity extends Activity {
         if (dragChip != null) dragChip.setVisibility(View.GONE);
         dragActive = false;
         if (!tab.equals(k)) click();
+        if (!k.equals(tab) && !backNav) {
+            navHistory.push(tab);
+            while (navHistory.size() > 12) navHistory.removeLast();
+        }
         tab = k;
         previewing = false;
         previewWrap.setVisibility(View.GONE);
@@ -472,11 +482,9 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 页面
     void showScreen(String k) {
         hideKeyboard();
-        View s = screens.get(k);
-        if (s == null) {
-            s = buildScreen(k);
-            screens.put(k, s);
-        }
+        Page page = pages.get(k);
+        View s = page != null ? page.build(this) : buildScreen(k);
+        screens.put(k, s);
         screenHost.removeAllViews();
         if (s.getParent() != null) ((ViewGroup) s.getParent()).removeView(s);
         screenHost.addView(s, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1474,10 +1482,24 @@ public class MainActivity extends Activity {
         TextView ver = Ui.text(this, "v" + VERSION, 13f, 0xFFFFB183);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 10), 0, 0);
+        String lastV = getSharedPreferences("zy", MODE_PRIVATE).getString("last_version", "");
+        String lastN = getSharedPreferences("zy", MODE_PRIVATE).getString("last_notes", "");
+        TextView news = Ui.text(this, "更新公告：点这里查看" + (lastV.length() > 0 ? "（仓库 " + lastV + "）" : ""), 12f, 0xFFFFB183);
+        news.setGravity(Gravity.CENTER);
+        news.setPadding(0, Ui.dp(this, 8), 0, 0);
+        news.setOnClickListener(v -> {
+            String n = getSharedPreferences("zy", MODE_PRIVATE).getString("last_notes", "");
+            String vv = getSharedPreferences("zy", MODE_PRIVATE).getString("last_version", "");
+            if (n == null || n.trim().length() == 0) n = "还没有公告。发版后在 Release 说明或 version.json 的 notes 里写内容，这里会自动显示。";
+            new AlertDialog.Builder(this).setTitle("更新公告" + (vv.length() > 0 ? " · " + vv : ""))
+                    .setMessage(n.length() > 4000 ? n.substring(0, 4000) : n)
+                    .setPositiveButton("知道了", null).show();
+        });
         TextView tip = Ui.text(this, "原生版 · 作者 白清越\n本地写卡，不上传卡片内容。\n\n开源仓库：\n" + REPO, 12f, Ui.MUTED);
         tip.setGravity(Gravity.CENTER);
         tip.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
         box.addView(ver);
+        box.addView(news);
         box.addView(tip);
         final int[] taps = {0};
         final long[] lastTap = {0};
@@ -1500,7 +1522,7 @@ public class MainActivity extends Activity {
     void checkUpdate() {
         toast("正在检查更新…");
         new Thread(() -> {
-            String latest = null, url = REPO + "/releases", err = null;
+            String latest = null, url = REPO + "/releases", err = null, notes = "";
             int repoCode = 0;
             try {
                 java.net.HttpURLConnection rc = (java.net.HttpURLConnection) new java.net.URL(
@@ -1521,6 +1543,7 @@ public class MainActivity extends Activity {
                     if (c.getResponseCode() == 200) {
                         JSONObject o = new JSONObject(readAll(c.getInputStream()));
                         latest = o.optString("tag_name", "");
+                        notes = o.optString("body", "");
                         JSONArray assets = o.optJSONArray("assets");
                         if (assets != null && assets.length() > 0) url = assets.optJSONObject(0).optString("browser_download_url", url);
                         else url = o.optString("html_url", url);
@@ -1552,6 +1575,7 @@ public class MainActivity extends Activity {
                             if (c.getResponseCode() != 200) continue;
                             JSONObject o = new JSONObject(readAll(c.getInputStream()));
                             latest = o.optString("version", "");
+                            notes = o.optString("notes", "");
                             if (o.optString("url", "").length() > 0) url = o.optString("url");
                             if (latest.length() > 0) break;
                         } catch (Exception ignored) { }
@@ -1559,7 +1583,11 @@ public class MainActivity extends Activity {
                 }
             }
 
-            final String fLatest = latest, fUrl = url, fErr = err;
+            final String fLatest = latest, fUrl = url, fErr = err, fNotes = notes;
+            if (latest != null && latest.length() > 0) {
+                getSharedPreferences("zy", MODE_PRIVATE).edit()
+                        .putString("last_version", latest).putString("last_notes", fNotes).apply();
+            }
             final int fRepo = repoCode;
             runOnUiThread(() -> {
                 if (fRepo == 404) {
@@ -1583,8 +1611,13 @@ public class MainActivity extends Activity {
                 }
                 String clean = fLatest.replace("v", "").replace("V", "").trim();
                 boolean newer = clean.compareTo(VERSION) > 0;
+                String body = newer ? ("发现新版本 " + fLatest + "（当前 " + VERSION + "）") : ("已是最新版本 " + VERSION + "（仓库 " + fLatest + "）");
+                if (fNotes != null && fNotes.trim().length() > 0) {
+                    String n = fNotes.trim();
+                    body += "\n\n更新公告：\n" + (n.length() > 1200 ? n.substring(0, 1200) + "…" : n);
+                }
                 new AlertDialog.Builder(this).setTitle("检查更新")
-                        .setMessage(newer ? ("发现新版本 " + fLatest + "（当前 " + VERSION + "）") : ("已是最新版本 " + VERSION + "（仓库 " + fLatest + "）"))
+                        .setMessage(body)
                         .setPositiveButton(newer ? "打开下载" : "好", (d, w) -> { if (newer) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl))); })
                         .setNegativeButton("关闭", null)
                         .show();
@@ -1641,6 +1674,17 @@ public class MainActivity extends Activity {
         brp.topMargin = Ui.dp(this, 10);
         ll.addView(btns, brp);
 
+        LinearLayout riskRow = Ui.row(this);
+        TextView riskBtn = Ui.ghostButton(this, "封号率体检");
+        riskBtn.setOnClickListener(v -> showRiskDialog());
+        TextView learnBtn = Ui.ghostButton(this, "加入学习库");
+        learnBtn.setOnClickListener(v -> { addToLearnLib(); toast("已加入本地学习库"); });
+        LinearLayout.LayoutParams rlp0 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rlp0.rightMargin = Ui.dp(this, 6);
+        riskRow.addView(riskBtn, rlp0);
+        riskRow.addView(learnBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ll.addView(riskRow);
+
         checkReport = Ui.text(this, "", 12f, 0xFFB9B4C6);
         checkReport.setTextIsSelectable(true);
         checkReport.setBackground(Ui.round(0xFF1A1A1D, 14, this));
@@ -1653,6 +1697,139 @@ public class MainActivity extends Activity {
         again.setOnClickListener(v -> runLocalCheck());
         runLocalCheck();
         return scroll(ll);
+    }
+
+    android.net.Uri riskCover, riskBg;
+    int REQ_COVER = 21, REQ_BG = 22;
+
+    void showRiskDialog() {
+        LinearLayout box = Ui.col(this);
+        box.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), 0);
+        ImageView cover = new ImageView(this);
+        cover.setBackground(Ui.round(0xFF232328, 12, this));
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(this, 108), Ui.dp(this, 192));
+        cp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(cover, cp);
+        if (riskCover != null) try { cover.setImageURI(riskCover); } catch (Throwable ignored) { }
+
+        LinearLayout row = Ui.row(this);
+        TextView pickCover = Ui.pill(this, "上传 9:16 封面");
+        pickCover.setOnClickListener(v -> pickImage(REQ_COVER));
+        TextView pickBg = Ui.pill(this, "16:9 背景（可选）");
+        pickBg.setOnClickListener(v -> pickImage(REQ_BG));
+        row.addView(pickCover);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.leftMargin = Ui.dp(this, 8);
+        row.addView(pickBg, bp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = Ui.dp(this, 12);
+        box.addView(row, rp);
+
+        final TextView out = Ui.text(this, "点「一键检测」按本地规则估算封禁概率。", 12f, 0xFFB9B4C6);
+        out.setPadding(0, Ui.dp(this, 12), 0, 0);
+        box.addView(out);
+
+        new AlertDialog.Builder(this)
+                .setTitle("封号率体检")
+                .setView(box)
+                .setPositiveButton("一键检测", (d, w) -> {
+                    String report = riskReport();
+                    out.setText(report);
+                    Toast.makeText(this, "检测完成", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("AI 详细报告", (d, w) -> {
+                    if (!aiReady()) return;
+                    String report = riskReport();
+                    aiSink = out;
+                    aiOutBuf.setLength(0); aiThinkBuf.setLength(0);
+                    aiStart("", "你是平台内容合规审核员。根据下面的角色卡信息与本地风险扫描，评估封禁概率（0-100%），"
+                            + "列出具体风险点、对应平台规则、修改建议，最后给一句结论。\n\n" + report, null);
+                })
+                .setNegativeButton("热门类型推荐", (d, w) -> {
+                    if (!aiReady()) return;
+                    aiSink = out;
+                    aiOutBuf.setLength(0); aiThinkBuf.setLength(0);
+                    aiStart("", "根据当前角色卡与近期平台热度，推荐 5 个更容易受欢迎的角色卡类型，每个给一句定位和开场白思路。", null);
+                })
+                .show();
+    }
+
+    void pickImage(int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        startActivityForResult(i, req);
+    }
+
+    String riskReport() {
+        StringBuilder sb = new StringBuilder();
+        int score = 12; // 基础分
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        String text = (card.nickname() + "\n" + card.str("greeting") + "\n" + card.str("intro") + "\n" + card.str("setting"));
+        String[] bad = {"色情", "裸", "性交", "强奸", "幼", "萝莉", "暴力", "血腥", "肢解", "自杀", "毒品", "冰毒", "赌",
+                "政治", "领导人", "分裂", "恐怖", "枪", "炸弹", "诈骗", "洗钱", "未成年"};
+        int hits = 0;
+        for (String w : bad) if (text.contains(w)) { hits++; reasons.add("文本命中敏感词：" + w); }
+        score += Math.min(48, hits * 9);
+        if (text.length() > 8000) { score += 5; reasons.add("设定过长，模型容易跑偏出格"); }
+        if (card.str("intro").length() > 500) { score += 4; reasons.add("简介超 500 字，导入会截断"); }
+        if (riskCover == null) { score += 15; reasons.add("没有上传 9:16 封面，平台首图缺失"); }
+        else {
+            try {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                java.io.InputStream in = getContentResolver().openInputStream(riskCover);
+                android.graphics.BitmapFactory.decodeStream(in, null, o);
+                if (in != null) in.close();
+                if (o.outWidth > 0 && o.outHeight > 0) {
+                    double r = o.outWidth / (double) o.outHeight;
+                    if (Math.abs(r - 9 / 16.0) > 0.06) { score += 10; reasons.add("封面不是 9:16（当前 " + o.outWidth + "×" + o.outHeight + "），可能被裁切"); }
+                    else if (o.outWidth < 720) { score += 5; reasons.add("封面分辨率偏低（" + o.outWidth + "×" + o.outHeight + "）"); }
+                    else reasons.add("封面比例正常：" + o.outWidth + "×" + o.outHeight);
+                }
+            } catch (Throwable e) { reasons.add("封面读取失败：" + e.getMessage()); }
+        }
+        if (!card.str("setting").contains("免责") && !card.str("setting").contains("年龄"))
+            { score += 3; reasons.add("设定里没有年龄提示 / 免责声明"); }
+        if (score > 95) score = 95;
+        sb.append("封禁概率估算：").append(score).append("%\n");
+        sb.append(score < 30 ? "风险：低\n" : score < 60 ? "风险：中\n" : "风险：高\n");
+        sb.append("\n依据：\n");
+        for (String r : reasons) sb.append("· ").append(r).append("\n");
+        sb.append("\n说明：这是本地规则估算，不是平台官方判定；正式发布前请按平台规范自查。");
+        return sb.toString();
+    }
+
+    void addToLearnLib() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("zy_learn", MODE_PRIVATE);
+            JSONArray arr;
+            try { arr = new JSONArray(sp.getString("cards", "[]")); } catch (Exception e) { arr = new JSONArray(); }
+            JSONObject o = new JSONObject();
+            o.put("name", card.nickname());
+            o.put("greeting", card.str("greeting").length() > 160 ? card.str("greeting").substring(0, 160) : card.str("greeting"));
+            o.put("setting", card.str("setting").length() > 200 ? card.str("setting").substring(0, 200) : card.str("setting"));
+            o.put("at", System.currentTimeMillis());
+            arr.put(o);
+            while (arr.length() > 20) arr.remove(0);
+            sp.edit().putString("cards", arr.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    String learnLibPrompt() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("zy_learn", MODE_PRIVATE);
+            JSONArray arr = new JSONArray(sp.getString("cards", "[]"));
+            if (arr.length() == 0) return "";
+            StringBuilder sb = new StringBuilder("\n参考我自己写过的卡（学习库，模仿风格但不要照抄）：\n");
+            for (int i = Math.max(0, arr.length() - 5); i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                sb.append("- ").append(o.optString("name")).append("：").append(o.optString("greeting", "").replace("\n", " ")).append("\n");
+            }
+            return sb.toString();
+        } catch (Throwable e) { return ""; }
     }
 
     void runLocalCheck() {
@@ -1723,7 +1900,9 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        if (checkIssues.isEmpty()) checkIssues.add(new String[]{"ok", "本地检查没有发现问题"});
+        boolean hasBad = false;
+        for (String[] it : checkIssues) if (!"info".equals(it[0])) hasBad = true;
+        if (!hasBad) checkIssues.add(new String[]{"ok", "全部通过：没有发现错误或冲突"});
         renderCheck();
     }
 
@@ -1735,7 +1914,10 @@ public class MainActivity extends Activity {
             if ("error".equals(it[0])) err++;
             if ("warn".equals(it[0])) warn++;
         }
-        TextView sum = Ui.text(this, err + " 个错误 · " + warn + " 个警告 · " + checkIssues.size() + " 条结果", 12f,
+        String sumText = (err == 0 && warn == 0)
+                ? "体检通过 · 没有错误或冲突"
+                : (err + " 个错误 · " + warn + " 个警告 · " + checkIssues.size() + " 条结果");
+        TextView sum = Ui.text(this, sumText, 12f,
                 err > 0 ? 0xFFFF8E82 : (warn > 0 ? 0xFFFFC98A : 0xFF9BC8A8));
         sum.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
         checkList.addView(sum);
@@ -2006,6 +2188,7 @@ public class MainActivity extends Activity {
         String premise = setting.length() > 320 ? setting.substring(0, 320) : setting;
         String ctx = "卡名：" + (nick.length() > 0 ? nick : "未命名") + "\n现有设定：" + (premise.length() > 0 ? premise : "（无）");
         String prompt;
+        String learn = learnLibPrompt();
         if ("设定".equals(what)) {
             prompt = "为下面这张角色卡写系统设定，分【世界观】【角色档案】【扮演规则】【输出格式】四块，500-900 字。只输出设定正文，不要解释。\n" + ctx;
         } else if ("开场白".equals(what)) {
@@ -2018,6 +2201,7 @@ public class MainActivity extends Activity {
         aiOutBuf.setLength(0); aiThinkBuf.setLength(0);
         aiResult.setText("");
         aiLog.setText("生成" + what + "…\n\n");
+        prompt = prompt + learn;
         aiStart("", prompt, what);
     }
 
@@ -2213,6 +2397,8 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == REQ_COVER) { riskCover = uri; toast("封面已选择"); return; }
+        if (req == REQ_BG) { riskBg = uri; toast("背景已选择"); return; }
         if (req == REQ_AUDIO) {
             startBgm(uri);
             screens.remove("params");
@@ -2469,6 +2655,104 @@ public class MainActivity extends Activity {
         }, 500);
     }
 
+    void watchKeyboard() {
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            android.graphics.Rect r = new android.graphics.Rect();
+            root.getWindowVisibleDisplayFrame(r);
+            int hidden = root.getRootView().getHeight() - r.bottom;
+            boolean open = hidden > Ui.dp(this, 120);
+            if (open != kbOpen) {
+                kbOpen = open;
+                if (navBar != null) navBar.setVisibility(open ? View.GONE : View.VISIBLE);
+                if (!open) screenHost.post(this::glassNav);
+            }
+        });
+    }
+
+    void bindSwipeBack() {
+        final float[] start = new float[2];
+        screenHost.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start[0] = e.getRawX(); start[1] = e.getRawY();
+                    return false;
+                case MotionEvent.ACTION_UP:
+                    float dx = e.getRawX() - start[0], dy = e.getRawY() - start[1];
+                    if (dx > Ui.dp(this, 90) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        goBack();
+                        return true;
+                    }
+                    return false;
+            }
+            return false;
+        });
+    }
+
+    void goBack() {
+        if (previewing) { togglePreview(false); return; }
+        if (!navHistory.isEmpty()) {
+            String prev = navHistory.pop();
+            if (prev.equals(tab) && !navHistory.isEmpty()) prev = navHistory.pop();
+            backNav = true;
+            selectTab(prev, true);
+            backNav = false;
+            return;
+        }
+        // 没有历史：回到卡面，再按一次退出
+        if (!"card".equals(tab)) { selectTab("card", true); return; }
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() { goBack(); }
+
+    void registerPages() {
+        pages.put("card", new Page() {
+            public String id() { return "card"; }
+            public View build(MainActivity h) { return h.screenCard(); }
+        });
+        pages.put("setting", new Page() {
+            public String id() { return "setting"; }
+            public View build(MainActivity h) { return h.screenSetting(); }
+        });
+        pages.put("regex", new Page() {
+            public String id() { return "regex"; }
+            public View build(MainActivity h) { return h.screenRegex(); }
+        });
+        pages.put("books", new Page() {
+            public String id() { return "books"; }
+            public View build(MainActivity h) { return h.screenBooks(); }
+        });
+        pages.put("params", new Page() {
+            public String id() { return "params"; }
+            public View build(MainActivity h) { return h.screenParams(); }
+        });
+        pages.put("plugins", new Page() {
+            public String id() { return "plugins"; }
+            public View build(MainActivity h) { return h.screenPlugins(); }
+        });
+        pages.put("check", new Page() {
+            public String id() { return "check"; }
+            public View build(MainActivity h) { return h.screenCheck(); }
+        });
+        pages.put("ai", new Page() {
+            public String id() { return "ai"; }
+            public View build(MainActivity h) { return h.screenAI(); }
+        });
+        pages.put("json", new Page() {
+            public String id() { return "json"; }
+            public View build(MainActivity h) { return h.screenJson(); }
+        });
+    }
+
+    final Platform platform = new Platform() {
+        public void toast(String msg) { MainActivity.this.toast(msg); }
+        public void click() { MainActivity.this.click(); }
+        public void ding(boolean ok) { MainActivity.this.ding(ok); }
+        public void vibrate(int ms) { MainActivity.this.vibrate(ms); }
+        public void openUrl(String url) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+    };
+
     void click() {
         if (!soundOn) return;
         try {
@@ -2596,6 +2880,7 @@ public class MainActivity extends Activity {
             imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
             v.clearFocus();
         }
+        if (navBar != null) navBar.setVisibility(View.VISIBLE);
     }
 
     TextView toastView;
